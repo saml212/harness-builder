@@ -1,0 +1,103 @@
+name: ci
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  shellcheck:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: install shellcheck
+        run: sudo apt-get update && sudo apt-get install -y shellcheck
+      - name: lint scripts
+        run: |
+          shellcheck \
+            scripts/*.sh \
+            templates/hooks/*.sh \
+            templates/hooks/lib/*.sh \
+            templates/skills/backpressure/scripts/*.sh
+
+  smoke:
+    runs-on: ubuntu-latest
+    needs: shellcheck
+    steps:
+      - uses: actions/checkout@v4
+      - name: install jq
+        run: sudo apt-get update && sudo apt-get install -y jq
+      - name: scaffold a coding harness in a temp dir
+        run: |
+          set -e
+          d="$(mktemp -d)"
+          cd "$d" && git init -q
+          git -c user.email=ci@example.com -c user.name=CI commit --allow-empty -q -m "init"
+          bash "$GITHUB_WORKSPACE/scripts/scaffold.sh" "$d" coding claude-code no blocking
+          # Verify expected files exist.
+          test -f "$d/CLAUDE.md"
+          test -f "$d/HARNESS-PLAN.md"
+          test -f "$d/.claude/settings.json"
+          test -f "$d/.claude/hooks/enforce-author.sh"
+          test -f "$d/.claude/hooks/pre-commit-quality-gate.sh"
+          test -f "$d/.claude/hooks/lib/git-helpers.sh"
+          test -f "$d/.claude/skills/backpressure/SKILL.md"
+          test -f "$d/.claude/agents/user-perspective-evaluator.md"
+          test -f "$d/memory/MEMORY.md"
+          # All hook scripts executable.
+          for h in "$d/.claude/hooks/"*.sh; do
+            test -x "$h" || { echo "not executable: $h"; exit 1; }
+          done
+          echo "scaffold: ok"
+
+      - name: hook fires on AI trailer
+        run: |
+          set -e
+          d="$(mktemp -d)"
+          cd "$d" && git init -q
+          git -c user.email=ci@example.com -c user.name=CI commit --allow-empty -q -m "init"
+          bash "$GITHUB_WORKSPACE/scripts/scaffold.sh" "$d" coding
+          echo '{"tool_input":{"command":"git commit -m \"feat: x\\n\\nCo-Authored-By: Claude\""}}' \
+            | bash "$d/.claude/hooks/enforce-author.sh" || rc=$?
+          if [ "${rc:-0}" -ne 2 ]; then
+            echo "expected exit 2, got ${rc:-0}"
+            exit 1
+          fi
+          echo "enforce-author blocked AI trailer: ok"
+
+      - name: hook fires on --no-verify
+        run: |
+          set -e
+          d="$(mktemp -d)"
+          cd "$d" && git init -q
+          git -c user.email=ci@example.com -c user.name=CI commit --allow-empty -q -m "init"
+          bash "$GITHUB_WORKSPACE/scripts/scaffold.sh" "$d" coding
+          echo '{"tool_input":{"command":"git commit -m feat --no-verify"}}' \
+            | bash "$d/.claude/hooks/enforce-author.sh" || rc=$?
+          if [ "${rc:-0}" -ne 2 ]; then
+            echo "expected exit 2, got ${rc:-0}"
+            exit 1
+          fi
+          echo "enforce-author blocked --no-verify: ok"
+
+      - name: false-positive check (echo containing 'git commit' should NOT trigger)
+        run: |
+          set -e
+          d="$(mktemp -d)"
+          cd "$d" && git init -q
+          git -c user.email=ci@example.com -c user.name=CI commit --allow-empty -q -m "init"
+          bash "$GITHUB_WORKSPACE/scripts/scaffold.sh" "$d" coding
+          echo '{"tool_input":{"command":"echo this string mentions git commit but isnt one"}}' \
+            | bash "$d/.claude/hooks/enforce-author.sh"
+          echo "no false-positive on echo: ok"
+
+      - name: audit reports backbone present
+        run: |
+          set -e
+          d="$(mktemp -d)"
+          cd "$d" && git init -q
+          git -c user.email=ci@example.com -c user.name=CI commit --allow-empty -q -m "init"
+          bash "$GITHUB_WORKSPACE/scripts/scaffold.sh" "$d" coding
+          bash "$GITHUB_WORKSPACE/scripts/audit.sh" "$d"
+          grep -q "Backbone is complete" "$d/HARNESS-AUDIT.md"
+          echo "audit: backbone complete on fresh scaffold"

@@ -1,0 +1,104 @@
+# How to work in this repo
+
+This file is the *process*. For *what this repo is*, see `README.md`.
+
+The hooks in `.claude/settings.json` enforce most of what's below.
+CLAUDE.md is the bias for the parts that can't be hooks.
+
+## First reads (in this order, every fresh session)
+
+1. `docs/handoff.md` — what's in flight, what's next (if it exists).
+2. `docs/architecture.md` — repo map (if it exists).
+3. `docs/decisions.md` — open questions + resolutions (if it exists).
+
+If any has `Last verified` >14 days ago, re-verify before relying on it.
+
+## Mandatory process for any non-trivial change
+
+This is not optional. The pre-commit hook blocks commits that skip step 4.
+
+1. **Plan.** Surface the plan in chat, get sign-off, then execute.
+   Don't speculate-edit.
+2. **Make the change.** Small focused edits. Don't bundle concerns.
+3. **`/clean` if it's a refactor or accumulating slop.** Cuts > adds.
+   Negative line counts are the win condition.
+4. **Dogfood.** *Use what you just built, as a user.* For UI: open the
+   browser, click through. For API: write + run a real test that exercises
+   the path (mock external deps only). For a hook/skill: trigger it.
+   Don't commit on the strength of "it compiles." Record dogfood in your
+   reply so a reviewer can see it.
+5. **`/backpressure` before you commit.** **The pre-commit hook blocks
+   the commit if this hasn't run on the current diff.** Launch the
+   user-perspective-evaluator subagent (see `.claude/agents/user-perspective-evaluator.md`);
+   iterate to `ship` verdict; record with
+   `bash .claude/skills/backpressure/scripts/record.sh ship <rounds>`.
+6. **Commit.** Conventional Commits. Human author. The enforce-author
+   hook blocks AI trailers, `--no-verify`, `--amend`, and
+   `--author=...claude...`.
+7. **Push.** Don't let work sit local. The remote is the audit surface.
+8. **At session end, `/codify-learnings`.** A Stop hook prompts you when
+   the session was substantive — apply learnings back into the harness
+   so they persist.
+
+Trivial changes (<5 lines, or markdown-only in `docs/`) skip step 4
+automatically. Everything else: backpressure or bypass-with-reason.
+
+## Skills you'll reach for
+
+The hooks try to drag you toward these at the right time. If a hook
+nudges you to a skill, **invoke it; don't argue.**
+
+- `/backpressure` — fresh-context subagent evaluates the change as the
+  user would. *Required before non-trivial commits.*
+- `/clean` — aggressive simplification + slop reduction. *Required when
+  diff is bloating.*
+- `/codify-learnings` — extract session learnings into the harness.
+  *Prompted by Stop hook on substantive sessions.*
+- `/propose-harness-change` — generator/verifier/updater flow when the
+  harness itself needs editing. Don't just edit; propose.
+
+## What the hooks enforce automatically
+
+- `enforce-author.sh` — blocks AI trailers, `--no-verify`, `--amend`,
+  `--author=...claude...` on `git commit`.
+- `pre-commit-quality-gate.sh` — blocks commits without recent
+  `/backpressure` on the current diff.
+- `complexity-gate.sh` — cognitive-complexity gate on staged source files
+  (Python via `complexipy` ≤ 8, Go via `gocognit` ≤ 10, TS/JS via
+  `eslint-plugin-sonarjs` ≤ 15). Blocks on violations. Fail-open
+  per-language with a one-time advisory if a tool is missing.
+- `doc-bloat-gate.sh` — warns when creating new `docs/*.md`; default is
+  to extend existing.
+- `codify-learnings.sh` + `deadend-capture.sh` — pull `[LEARN]` and
+  `[DEAD-END]` blocks from transcripts into `memory/*.jsonl`.
+- `codify-prompt.sh` — at session end, prompts `/codify-learnings` if
+  the session was substantive.
+- `session-report.sh` — at session start, emits the orientation pointer
+  + recent learnings/dead-ends/in-flight status.
+
+## Conventions (non-negotiable, hook-backed where possible)
+
+- **Author = the human. NO AI trailers. Ever.** Hook blocks. Don't try.
+- **Conventional Commits.** Small, sequential, single-concept-per-commit.
+- **Sub-agents: cascade, never parallel.** One at a time. Each agent's
+  findings inform the next.
+- **Update existing docs; don't create new ones.** Hook warns. Override
+  only if genuinely novel.
+
+## Emit-this-during-work syntax
+
+- `[LEARN]<body>[/LEARN]` in your turn output → captured by Stop hook
+  into `memory/learnings.jsonl`. Use for rules, surprises, validated
+  approaches.
+- `[DEAD-END]<body>[/DEAD-END]` in your turn output → captured into
+  `memory/dead-ends.jsonl`. Use for directions tried and rejected, with
+  reasons.
+
+These are append-only; the deliberate codification into structured
+memory or skill/hook changes happens via `/codify-learnings`.
+
+## When in doubt
+
+- Ask the user, don't speculate-edit.
+- Read `docs/decisions.md` first; it's likely settled.
+- Cut code, don't add it. Slop hides in additions.

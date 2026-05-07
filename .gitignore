@@ -1,0 +1,26 @@
+# Project-state from dogfooding (don't ship in users' clones).
+.claude/state/
+memory/learnings.jsonl
+memory/dead-ends.jsonl
+
+# OS / editor cruft.
+.DS_Store
+*.swp
+*.swo
+*.bak
+*~
+.idea/
+.vscode/
+
+# Test artifacts.
+/tmp-test-*/
+*.tmp
+test-output/
+
+# Python
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# Node (in case examples use it)
+node_modules/

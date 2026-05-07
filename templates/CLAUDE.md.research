@@ -1,0 +1,123 @@
+# How to work in this research harness
+
+This file is the *process* for autonomous research work. For *what this
+project is*, see `README.md`.
+
+The hooks in `.claude/settings.json` enforce most of what's below. CLAUDE.md
+is the bias for the parts that can't be hooks.
+
+## First reads (in this order, every fresh session)
+
+1. `docs/handoff.md` — what was just done, what's next.
+2. `STATE.md` (if present) — current experiment state, queue head, best-so-far.
+3. `memory/MEMORY.md` — index of taste corpus + active rules.
+4. `docs/decisions.md` (if present) — open questions + resolutions.
+
+The session-report hook prints orientation + recent learnings/dead-ends
+at session start. Read it before reading anything else.
+
+## The autoresearch loop
+
+You operate a queue of experiments. The loop is:
+
+1. **Pull next experiment** from `experiment_queue` (highest priority,
+   not blocked).
+2. **Form hypothesis.** Predict the delta on the frozen metric.
+   Log `predicted_delta` in `experiments`.
+3. **Mutate experiment.** Stay within the declared mutation surface for
+   the current stage (e.g. ablation stage → only stripping variants;
+   creative stage → bigger pivots).
+4. **Submit GPU job.** Use the multi-provider router; fall back through
+   the chain on capacity rejection.
+5. **Monitor via ZCM** (Zero-Cost Monitor) — shell-regex log poller.
+   No LLM calls during normal training. Wake only on anomaly, ceiling
+   cross, or clean completion.
+6. **Capture artifact.** Plot, brief, sim input — whatever the experiment
+   produces.
+7. **Post-run review.** Classify outcome (`bug | bad-hyperparam |
+   bad-hypothesis`). Close calibration with `actual_delta`. Emit `[LEARN]`
+   or `[DEAD-END]` blocks as appropriate.
+8. **Refill queue** if depth drops. Brainstorm respects current stage
+   and recent dead-ends.
+9. **Repeat** until budget hit, queue empty, or human pause.
+
+## Mandatory process for any commit
+
+The same 8-step cycle as a coding harness applies (plan → execute → clean →
+dogfood → backpressure → commit → push → codify), with these changes:
+
+- **Trivial changes** (e.g. updating an experiment journal entry) skip
+  the heavier steps. Lab notebook entries are not code.
+- **Code that runs experiments** does go through backpressure — bugs in
+  experiment code waste GPU money.
+
+## Karpathy primitives (per-experiment)
+
+Every experiment must declare:
+
+- **Frozen metric** — the one number you're optimizing for. No
+  retroactive changes.
+- **Time budget** — wall-clock cap. Enforced by ZCM; ceiling cross
+  triggers a wake-the-human notification.
+- **Mutation surface** — the set of things you're allowed to change.
+  Limits drift between runs and lets you compare results.
+
+Without these three, the experiment isn't an experiment — it's a yak shave.
+
+## Skills you'll reach for
+
+- `/backpressure` — same as coding harness; required before commits to
+  experiment code.
+- `/clean` — periodic hygiene on scripts and docs.
+- `/codify-learnings` — session-end loop closer.
+- `/autopilot` — the autoresearch loop runner. Days-long autonomous
+  operation.
+- `/queue-refill` — brainstorm next experiments based on recent
+  learnings, dead-ends, calibration drift.
+- `/post-run-review` — failure-class classification.
+- `/onboard` (one-time) — taste corpus interview. SOUL/STYLE/METHODOLOGY.
+- `/propose-harness-change` — when the harness itself needs editing.
+
+## What the hooks enforce automatically
+
+- `enforce-author.sh` — no AI trailers, no `--no-verify`, no `--amend`.
+- `pre-commit-quality-gate.sh` — backpressure required before commits to
+  experiment code.
+- `budget-gate.sh` (PreToolUse) — block on per-session/per-project/lifetime
+  budget ceilings. Companion `budget-reconcile.sh` (UserPromptSubmit) refreshes
+  live provider state every ~120s.
+- `stuck-detector.sh` (UserPromptSubmit) — 4-detector loop catcher
+  (repeat-tool-args, repeat-error, monologue, alternating).
+- `codify-learnings.sh` + `deadend-capture.sh` — passive `[LEARN]` /
+  `[DEAD-END]` capture.
+- `codify-prompt.sh` — Stop-time reminder to invoke `/codify-learnings`.
+- `session-report.sh` — SessionStart orientation: queue, best-so-far,
+  pods, budget, recent learnings.
+
+## Conventions
+
+- **Author = the human. NO AI trailers. Ever.**
+- **Conventional Commits.** Single-concept-per-commit.
+- **Sub-agents: cascade, never parallel.** Especially during autopilot.
+- **Stage discipline.** Ablation stage doesn't propose creative pivots;
+  creative stage doesn't propose ablations. The stage-inject hook nudges.
+- **Don't conflate research output with harness components.** Generated
+  artifacts (plots, weights, CSVs) live OUTSIDE this repo. Either in
+  S3 (`runs/<exp-id>/`) or a separate `*-runs/` repo. Mixing them
+  bloats clones and CI.
+
+## Emit-this-during-work syntax
+
+- `[LEARN]<body>[/LEARN]` → `memory/learnings.jsonl` via Stop hook.
+  Use for rules, surprises, validated approaches.
+- `[DEAD-END]<body>[/DEAD-END]` → `memory/dead-ends.jsonl` via Stop hook.
+  Use for directions tried and rejected. The `dead_ends_fts` table
+  surfaces these on future brainstorm prompts so you don't re-propose.
+
+## When in doubt
+
+- Read recent dead-ends. Most "new ideas" are old killed ideas.
+- Read the calibration scorecard. If sign accuracy is <60%, your
+  priors are off — reduce experiment complexity until calibration
+  recovers.
+- Ask the user before pivoting research direction. Don't drift mid-stage.
